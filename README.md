@@ -1,488 +1,246 @@
 # Sketch.js
 
-A lightweight, zero-dependency JavaScript template engine for the browser. Inspired by [Smarty PHP templates](https://www.smarty.net/) and borrowing heavily from [TrimPath JS Templates](https://code.google.com/archive/p/trimpath/wikis/JavaScriptTemplates.wiki), Sketch brings familiar, expressive templating syntax to the browser with modern additions like async rendering, layout inheritance, composable includes, and a rich filter system.
+A small, zero-dependency template engine for the browser. Inspired by [Smarty PHP templates](https://www.smarty.net/) and [TrimPath JS Templates](https://code.google.com/archive/p/trimpath/wikis/JavaScriptTemplates.wiki).
 
-Sketch can be used standalone or it can be used as the underlying rendering engine for the [Flow.js](https://github.com/oldmoe/flow.js) library.
+Sketch.js speaks exactly the same language as the Sketch engine in [LiteView](https://github.com/oldmoe/liteview), the C template engine on the Ruby side. The same template file renders the same HTML on the server and in the browser, so a page can be rendered by the server for crawlers and first loads, and by the browser for navigation inside a session, from one set of templates. See [Parity with LiteView](#parity-with-liteview).
+
+Sketch can be used standalone or as the rendering engine of [Flow.js](https://github.com/oldmoe/flow.js).
 
 ---
 
-## Quick Start
+## Quick start
 
 ```html
 <script src="sketch.js"></script>
 <script>
-  const html = Sketch.render(
-    `<h1>Hello, {{ name }}!</h1>`,
-    { name: 'World' }
-  );
-  document.body.innerHTML = html;
+  document.body.innerHTML = Sketch.render(`<h1>Hello, {{ name }}!</h1>`, { name: 'World' });
 </script>
 ```
 
 ---
 
-## Core Concepts
+## Output
 
-Sketch templates are plain strings (or HTML) containing **expressions** and **block tags**. You pass a **scope** object whose properties become variables inside the template. Sketch compiles the template into an AST and renders it synchronously or asynchronously.
+| Tag | Meaning |
+|---|---|
+| `{{ expr }}` | the value, HTML-escaped (`& < > " '`) |
+| `{{{ expr }}}` | the value, not escaped |
+
+`null`, `undefined`, a missing key and a missing path all print nothing. `true` and `false` print as words. A number with no fraction prints without one (`2.0` prints `2`).
+
+A `{` preceded by `$` is not a tag: `${x}` prints as written. Anything that looks like a tag but is not one (`{foo}`, `{eval}`) is plain text.
+
+> Never use `{{{ }}}` with user-supplied input. It bypasses escaping.
 
 ---
 
-## Interpolation
+## Expressions
 
-### Escaped output — `{{ expr }}`
+Expressions are parsed by Sketch, not run by the JavaScript engine. A template can only read the data it is given.
 
-HTML-escapes the value before output. Use this for user-supplied data.
+| Kind | Forms |
+|---|---|
+| Literals | `12`, `1.5`, `'text'`, `"text"`, `true`, `false`, `null` (also `nil`, `undefined`) |
+| Paths | `a.b.c`, `a[0]`, `a['key']`, `a[k]` |
+| Length | `.length` or `.size` on a string (characters), array or object |
+| Arithmetic | `+ - * / %`, unary `-`; `+` joins strings |
+| Comparison | `== != < <= > >=` (`===` and `!==` are read as `==` and `!=`) |
+| Logic | `&& \|\| !`, and `a ? b : c` |
+| Filters | `value \| name`, `value \| name:arg1:arg2`, chained; inside parentheses `(x \| f).prop` |
 
-```html
-<!-- scope: { name: '<script>alert(1)</script>' } -->
-<p>{{ name }}</p>
-<!-- output: <p>&lt;script&gt;alert(1)&lt;/script&gt;</p> -->
-```
+`&&` and `||` return one of their operands, so `{{ name || 'guest' }}` works.
 
-Any JavaScript expression is valid inside `{{ }}`:
+**Truthiness.** `null`, `undefined`, `false`, `0`, `NaN` and the empty string are false. Everything else, including an empty array or object, is true. Test emptiness with `list.length`.
 
-```html
-{{ user.email }}
-{{ items.length }}
-{{ count > 0 ? 'items' : 'no items' }}
-{{ new Date().getFullYear() }}
-```
+**Missing data.** A missing key, a path through `null` or through a scalar, and an index out of range all give `null`. Nothing throws.
 
-### Raw (unescaped) output — `{{{ expr }}}`
+**Types.** `==` compares numbers with numbers, strings with strings, and arrays and objects by content. `1 == '1'` is false. `<` and `>` order two numbers or two strings (by code point) and are false for anything else. Arithmetic on a non-number gives `NaN`; `null` counts as `0`.
 
-Outputs the value without escaping. Use for trusted HTML you want inserted verbatim.
-
-```html
-<!-- scope: { body: '<strong>Important</strong>' } -->
-{{{ body }}}
-<!-- output: <strong>Important</strong> -->
-```
-
-> ⚠️ Never use `{{{ }}}` with user-supplied input — it bypasses XSS protection.
+Method calls and function calls (`a.toUpperCase()`, `f(x)`) are a compile error. There is no inline JavaScript.
 
 ---
 
 ## Filters
 
-Filters transform a value using a `|` pipe syntax. They can be chained. Arguments follow a `:` after the filter name.
+`{{ value | name }}` or `{{ value | name:arg1:arg2 }}`. Arguments are expressions. Filters chain left to right. An unknown filter is a compile error.
 
-```html
-{{ expr | filterName }}
-{{ expr | filterName:arg }}
-{{ expr | filter1 | filter2:arg }}
-```
+| Filter | Result |
+|---|---|
+| `upper`, `lower` | case change |
+| `capitalize` | first character upper-cased |
+| `trim` | whitespace stripped at both ends |
+| `length` | characters of a string, elements of an array, entries of an object; `0` for anything else |
+| `default:x` | `x` (or `""`) when the value is `null` or `""` |
+| `json` or `json:n` | JSON, indented by `n` spaces (default 2, `0` for compact, at most 16). The result is still escaped by `{{ }}`; use `{{{ }}}` to emit it raw into a script block |
+| `round:n` | fixed decimals, `n` from 0 to 20 (default 0) |
+| `currency:symbol:decimals:locale` | grouped number with symbol, for example `$1.234.567,89` for locale `de-DE`. Defaults: `€`, 2 decimals, `de-DE`. Separators follow the language: `fr`, `de-CH`, the dot-grouping languages (`de es it nl pt tr id da el ro hr sl is`) and the space-grouping languages (`ru pl cs sv nb no fi uk bg sk hu lt lv et`); anything else uses `,` and `.` |
+| `numunits` | `1.23K`, `4.50M`, `2.00B` above a thousand; the plain number below |
+| `date:format` | a Date, a `YYYY-MM-DD[ T]HH:mm:ss` string, or a number of **milliseconds** since the epoch |
+| `unixdate:format` | a number of **seconds** since the epoch |
+| `iso8601`, `iso8601ms` | `2023-11-14T22:13:20Z`, from seconds or from milliseconds |
+| `nonascii` | `true` if a string has a non-ASCII character |
+| `contains:s` | `true` if the string contains `s` |
 
-Filters work in both `{{ }}` and `{{{ }}}` contexts.
+Date format tokens: `YYYY YY MM DD HH mm ss`. Anything else in the format is copied as is. The default is `YYYY-MM-DD`. Numbers are shown in the browser's local time zone. An unreadable date prints `[invalid date: ...]`; a non-numeric value given to `round`, `currency` or `numunits` prints `[invalid number: ...]`.
 
-### Built-in Filters
+`round`, `currency` and `numunits` round the way Ruby's `printf` does, so `{{ 2.675 | round:2 }}` is `2.68` here and in LiteView.
 
-| Filter | Description | Example |
-|---|---|---|
-| `upper` | Uppercase | `{{ name \| upper }}` → `ALICE` |
-| `lower` | Lowercase | `{{ name \| lower }}` → `alice` |
-| `trim` | Strip whitespace | `{{ input \| trim }}` |
-| `capitalize` | First letter uppercase | `{{ name \| capitalize }}` → `Alice` |
-| `length` | Array/string/object length | `{{ items \| length }}` |
-| `json` | JSON stringify | `{{ obj \| json }}`, `{{ obj \| json:4 }}` (indent) |
-| `default` | Fallback if null/empty | `{{ bio \| default:'No bio' }}` |
-| `round` | Round a number | `{{ price \| round:2 }}` |
-| `date` | Format a date | `{{ createdAt \| date:'DD/MM/YYYY' }}` |
-| `unixdate` | Format a Unix-seconds timestamp | `{{ createdAt \| unixdate:'DD/MM/YYYY' }}` |
-| `currency` | Format currency | `{{ price \| currency:'$':'2':'en-US' }}` |
-| `numunits` | Humanize large numbers | `{{ views \| numunits }}` → `1.23M` |
-
-#### `date` format tokens
-
-`YYYY` `YY` `MM` `DD` `HH` `mm` `ss`
-
-```html
-{{ createdAt | date:'DD/MM/YYYY HH:mm' }}
-```
-
-#### `currency` arguments
-
-`currency:symbol:decimals:locale` (all optional, defaults: `€`, `2`, `de-DE`)
-
-```html
-{{ price | currency:'$':'2':'en-US' }}
-```
-
-#### Chaining filters
-
-```html
-{{ description | trim | capitalize | default:'No description provided' }}
-{{ amount | round:2 | default:'0.00' }}
-```
-
-### Registering Custom Filters
+### Custom filters
 
 ```javascript
-Sketch.registerFilter('slugify', (v) =>
-  String(v).toLowerCase().replace(/\s+/g, '-').replace(/[^\w-]/g, '')
-);
-
-// Usage in template:
+Sketch.registerFilter('slugify', (value, ...args) =>
+  String(value).toLowerCase().replace(/\s+/g, '-').replace(/[^\w-]/g, ''));
 // {{ title | slugify }}
 ```
 
+The function gets the value and the filter's arguments. Register filters before compiling the templates that use them. The name must match `\w+`.
+
 ---
 
-## Control Flow
-
-### `{if}` / `{elseif}` / `{else}` / `{/if}`
-
-Any JavaScript expression is valid as the condition.
+## Conditionals
 
 ```html
-{if user.role === 'admin'}
-  <a href="/admin">Admin Panel</a>
-{elseif user.role === 'editor'}
-  <a href="/editor">Editor Dashboard</a>
+{if user}
+  Hello {{ user.name }}
+{elseif guest}
+  Hello guest
 {else}
-  <span>Welcome, {{ user.name }}!</span>
-{/if}
-```
-
-```html
-{if items.length > 0 && user.active}
-  <p>You have {{ items.length }} active items.</p>
+  Please sign in
 {/if}
 ```
 
 ---
 
-## Iteration
-
-### `{foreach arr as item}` / `{forelse}` / `{/foreach}`
-
-Iterates over an **array**. Each iteration receives the item and `item_i` (zero-based index).
+## Loops
 
 ```html
-{foreach products as product}
-  <div class="product">
-    <h2>{{ product.name }}</h2>
-    <p>{{ product.price | currency:'$':'2':'en-US' }}</p>
-    {if product_i === 0}<span class="badge">Featured</span>{/if}
-  </div>
+{foreach messages as m}
+  {{ m_i }}: {{ m.body }}
 {forelse}
-  <p>No products found.</p>
+  Nothing here
 {/foreach}
-```
 
-The loop variable index is always `varName_i`:
-
-```html
-{foreach rows as row}
-  <tr class="{if row_i % 2 === 0}even{else}odd{/if}">
-    <td>{{ row_i + 1 }}</td>
-    <td>{{ row.name }}</td>
-  </tr>
-{/foreach}
-```
-
-`{forelse}` is rendered when the array is empty or absent.
-
----
-
-### `{forin obj as key}` / `{forelse}` / `{/forin}`
-
-Iterates over **object own keys**. Each iteration receives the key name and `key_i` (zero-based counter). Access the value via `obj[key]`.
-
-```html
-{forin config as setting}
-  <tr>
-    <td>{{ setting }}</td>
-    <td>{{ config[setting] }}</td>
-  </tr>
-{forelse}
-  <tr><td colspan="2">No settings.</td></tr>
+{forin counts as key}
+  {{ key }} = {{ counts[key] }}
 {/forin}
 ```
 
----
-
-## Inline JavaScript — `{eval}` / `{/eval}`
-
-Execute arbitrary JavaScript inside a template. A whole compiled template
-(parent plus any inlined includes) is one flat JS function body, so
-variables declared with `const` or `let` inside an `{eval}` block are
-**not** scoped to that block — they stay visible in the rest of the
-template, including inside included templates, exactly like any other
-local variable declared earlier in the same function:
-
-```html
-{eval}
-  const discount   = price > 100 ? 0.15 : 0.05;
-  const finalPrice = price * (1 - discount);
-  const label      = discount > 0.1 ? 'Big Saver' : 'Saver';
-{/eval}
-
-<p>{{ label }}: {{ finalPrice | round:2 | currency }}</p>
-```
-
-If you don't need the value anywhere else — a one-off side effect or a
-loop — just don't bother declaring anything:
-
-```html
-{eval}
-  console.log('rendering for user:', user.id);
-{/eval}
-```
-
-> Use `{eval}` for derived values and light computation. Avoid DOM manipulation or anything with side effects beyond the template.
+- `foreach` walks an array, `forin` walks the keys of an object.
+- Inside the loop, `m_i` is the zero-based index (the loop variable plus `_i`).
+- The `forelse` part runs when the collection is empty or missing.
+- A value of the wrong type prints `[Sketch error: foreach expects an array, got Hash for: ...]`.
 
 ---
 
 ## Includes
 
-Sketch can compose templates from multiple sources. The syntax is:
-
 ```
-{include source:identifier}
+{include key:sidebar}
+{include path:messages/message}
 ```
 
-There are three include sources:
+- `key:` includes a template registered with `Sketch.registerTemplate`.
+- `path:` includes the template at `Sketch.templateURLPrefix + name + Sketch.templateURLSuffix` (defaults `/templates/` and `.tpl.html`), fetched on demand. A name may not be empty, start with `/`, or contain `..`.
+- Includes are resolved when the template is compiled and their text is inlined. They share the including template's data and its loop variables, so a partial inside `{foreach m ...}` can use `m`.
+- A template that includes itself, directly or through others, prints an error instead of looping.
 
-### `{include key:name}` — pre-registered template strings
+A `path:` template is fetched over HTTP, so it must be loaded before a synchronous `render` or `compile` can use it. `renderAsync`, `compileAsync` and `prefetch` do that. Each template is its own request and is cached by the browser like any other file; only the templates a page actually uses are fetched, when it first needs them.
 
-Register templates by name and include them by key:
+---
+
+## Layouts
+
+A layout is a template with `{yield}` where the page goes:
 
 ```javascript
-Sketch.registerTemplate('user-card', `
-  <div class="user-card">
-    <strong>{{ user.name }}</strong>
-    <span>{{ user.email }}</span>
-  </div>
-`);
+Sketch.render('hi {{ n }}', { n: 1 }, { layout: '<main>{yield}</main>' });
+// "<main>hi 1</main>"
 ```
 
-```html
-{foreach users as user}
-  {include key:user-card}
-{/foreach}
-```
-
-### `{include dom:#selector}` — from a DOM element
-
-The template content is read from the `innerHTML` of the matched element:
-
-```html
-<script type="text/sketch" id="alert-tpl">
-  <div class="alert alert-{{ level }}">{{ message }}</div>
-</script>
-```
-
-```html
-{include dom:#alert-tpl}
-```
-
-### `{include url:name}` — fetched from the server
-
-Fetches from `Sketch.templateURLPrefix + name + Sketch.templateURLSuffix` (defaults: `/templates/` and `.tpl.html`):
-
-```html
-{include url:partials/footer}
-<!-- fetches: /templates/partials/footer.tpl.html -->
-```
-
-URL includes require `renderAsync` or `compileAsync` (see [Async Rendering](#async-rendering)).
+The page is rendered first and its output goes in at `{yield}` unescaped. The layout sees the same data as the page.
 
 ---
 
-### Recursive Includes
+## API
 
-Includes are recursive — an included template can itself include others. Sketch detects and prevents circular includes, outputting an error message rather than looping infinitely.
+| Call | Does |
+|---|---|
+| `Sketch.render(template, scope, { layout })` | compile and render, returns a string |
+| `Sketch.compile(template)` | returns `(scope, { layout }) => string` for rendering the same template many times |
+| `Sketch.renderAsync(template, scope, { layout })` | loads every `path:` include reachable from the template (and layout), then renders; returns a `Promise<string>` |
+| `Sketch.compileAsync(template, layout)` | the same, returning a synchronous render function |
+| `Sketch.prefetch(name)`, `Sketch.prefetchAll(...names)` | fetch `path:` templates ahead of time |
+| `Sketch.registerTemplate(name, str)` | a template for `{include key:name}` |
+| `Sketch.registerFilter(name, fn)` | a custom filter |
+| `Sketch.constant(name, value)` | a name that resolves to `value` in every template compiled afterwards, before the data does |
+| `Sketch.escape(str)` | escape `& < > " '` |
+| `Sketch.preserve(html, selector?)`, `Sketch.restore(html)` | used by Flow.js to protect nested inline templates from an outer render |
 
----
-
-## Layout Inheritance
-
-Sketch supports a simple layout system. Define a layout template with `{yield}` as a placeholder, then render a page template *inside* it.
-
-**Layout template (string or variable):**
-
-```html
-<!DOCTYPE html>
-<html>
-<head><title>{{ title }}</title></head>
-<body>
-  <nav><!-- ... --></nav>
-  <main>
-    {yield}
-  </main>
-</body>
-</html>
-```
-
-**Page template:**
-
-```html
-<h1>{{ title }}</h1>
-<p>{{ body }}</p>
-```
-
-**Rendering with a layout:**
-
-```javascript
-const layout = document.getElementById('layout-tpl').innerText;
-const page   = document.getElementById('page-tpl').innerText;
-
-const html = Sketch.render(page, { title: 'Home', body: 'Welcome!' }, { layout });
-```
-
-The page template is rendered first, then injected into the layout wherever `{yield}` appears.
-
----
-
-## API Reference
-
-### `Sketch.render(templateStr, scope, options)`
-
-Compiles and immediately renders. Returns a string. Synchronous.
-
-```javascript
-const html = Sketch.render('<p>{{ msg }}</p>', { msg: 'Hello' });
-```
-
-Options:
-- `layout` — a layout template string; `{yield}` will be replaced with the rendered inner template.
-
----
-
-### `Sketch.compile(templateStr)`
-
-Compiles a template string into a **reusable render function**. Useful when rendering the same template many times with different scopes.
-
-```javascript
-const render = Sketch.compile('<li>{{ item.name }}</li>');
-
-for (const item of items) {
-  list.innerHTML += render({ item });
-}
-```
-
-The returned function signature: `(scope?, options?) => string`
-
----
-
-### `Sketch.renderAsync(templateStr, scope, options)`
-
-Like `render`, but async. Fetches all `url:` includes before rendering. Returns a `Promise<string>`.
-
-```javascript
-const html = await Sketch.renderAsync(template, data);
-```
-
----
-
-### `Sketch.compileAsync(templateStr)`
-
-Like `compile`, but async. Fetches and caches all reachable `url:` includes at compile time, then returns a **synchronous** render function. Best for templates that include remote partials and will be called repeatedly.
-
-```javascript
-const render = await Sketch.compileAsync(template);
-// render() is now synchronous and can be called multiple times:
-const html = render(data);
-```
-
----
-
-### `Sketch.prefetch(url)` / `Sketch.prefetchAll(...urls)`
-
-Pre-warm the URL cache. Useful to load known remote partials before rendering begins.
-
-```javascript
-await Sketch.prefetchAll('partials/nav', 'partials/footer');
-const html = Sketch.render(template, data); // url: includes now resolve synchronously
-```
-
----
-
-### `Sketch.registerTemplate(name, str)`
-
-Registers a template string under a key for use with `{include key:name}`.
-
-```javascript
-Sketch.registerTemplate('avatar', '<img src="{{ user.avatar }}" alt="{{ user.name }}">');
-```
-
----
-
-### `Sketch.registerFilter(name, fn)`
-
-Adds a custom filter. `fn(value, arg?)` receives the piped value and an optional argument.
-
-```javascript
-Sketch.registerFilter('truncate', (v, len = 100) =>
-  String(v).length > len ? String(v).slice(0, len) + '…' : v
-);
-// {{ post.body | truncate:80 }}
-```
-
----
-
-### `Sketch.escape(str)`
-
-Escapes `&`, `<`, `>`, `"`, `'` in a string. Used internally by `{{ }}`.
-
----
-
-### `Sketch.preserve(html, selector?)` / `Sketch.restore(html)`
-
-Used by [Flow.js](./FLOW.md) to protect nested inline Flow templates from being processed by an outer Sketch render pass. You generally don't need these directly.
-
----
-
-### Configuration
+Compiled templates are cached by their source text.
 
 | Property | Default | Description |
 |---|---|---|
-| `Sketch.templateURLPrefix` | `'/templates/'` | Prefix for `url:` include fetches |
-| `Sketch.templateURLSuffix` | `'.tpl.html'` | Suffix for `url:` include fetches |
+| `Sketch.templateURLPrefix` | `'/templates/'` | prefix for `path:` fetches |
+| `Sketch.templateURLSuffix` | `'.tpl.html'` | suffix for `path:` fetches |
+
+### Scope
+
+The scope is an object; its own properties are the template's variables. An array at the root is available as `items`. A loop variable hides a data key of the same name.
 
 ---
 
-## Scope
+## Errors
 
-The scope object is the template's variable namespace. All own properties of the object become top-level variables:
+A bad template or bad data never throws. The error is printed in the output where the problem is:
 
-```javascript
-Sketch.render('{{ a }} + {{ b }} = {{ a + b }}', { a: 1, b: 2 });
-// → "1 + 2 = 3"
-```
-
-Values computed inside an `{eval}` block with `const`/`let` are visible everywhere else in the template too — see [Inline JavaScript](#inline-javascript--eval--eval) above:
-
-```html
-{eval}
-  const total = items.reduce((s, i) => s + i.price, 0);
-  const tax   = total * 0.2;
-{/eval}
-
-Subtotal: {{ total | currency }}
-Tax:      {{ tax   | currency }}
-```
-
-Two extra variables are always present in scope, alongside whatever you pass in:
-
-- `$ctx` — the full, unflattened scope object exactly as passed to `render`/`compile`, distinct from the individual top-level fields merged in for direct `{{field}}` access. Useful when a template needs "the whole payload" at once, e.g. dumping it as JSON: `{{ $ctx | json }}`.
-- `$` — an empty object, present for any future/ad-hoc use. Nothing in Sketch itself reads or writes it.
-
----
-
-## Error Handling
-
-Sketch never throws — errors are rendered inline as `[Sketch error: ...]` strings and also logged to `console.error`. This makes debugging easy in development without crashing your page.
-
-Common errors:
 - `[Sketch error: unknown filter 'xyz']`
-- `[Sketch error: foreach expects an array]`
-- `[Sketch error: circular include detected: url:partials/nav]`
-- `[Sketch error: unclosed blocks: if, foreach]`
+- `[Sketch error: method calls are not supported: .upper(...)]`
+- `[Sketch error: unexpected '?']`
+- `[Sketch error: foreach expects an array, got String for: name]`
+- `[Sketch error: circular include detected: key:a]`
+- `[Sketch error: unclosed block: if]`
+- `[Sketch error: else without a matching open tag]`
+
+Only a template that is not a string, larger than 4 MB, or nested more than 100 blocks deep throws. Expressions are limited to 16 KB, 100 levels and 16 filter arguments.
 
 ---
 
-## Complete Example
+## Parity with LiteView
+
+The language, the value rules, the filters and the error messages are the same as LiteView's. The only difference in messages is the name: `[Sketch error: ...]` here and `[LiteView error: ...]` there.
+
+`test/corpus.json` holds 387 templates with data and the output LiteView gives. It is checked from both sides:
+
+```
+TZ=UTC node test/run.js                    # Sketch.js against the corpus
+TZ=UTC ruby ../liteview/test/parity.rb     # LiteView against the corpus, and against this Sketch.js in Node
+TZ=UTC ruby test/gen_corpus.rb             # regenerate the corpus from LiteView
+```
+
+Known differences, all because JavaScript has one number type and JSON data carries no more type information than JavaScript has:
+
+- A float with no fraction (`5.0`) is a plain `5` here. It shows only where Ruby prints the difference: in `json` output (`5.0`), in a loop error's class name (`Float` or `Integer`), and in arrays or objects printed directly.
+- Integers above 2^53 lose precision.
+- A hash printed directly (`{{ obj }}`) uses `{"key" => value}`. LiteView prints `{key: value}` for a hash with symbol keys. Print the fields instead.
+- `path:` includes are fetched, so they need `renderAsync`, `compileAsync` or `prefetch`, and a failed fetch has its own message.
+- `Sketch.constant` has the same output as LiteView's constants but does not fold or unroll.
+
+---
+
+## Coming from older Sketch.js
+
+This version removes the parts that made Sketch a different language from LiteView:
+
+- `{eval}` is gone. It prints as text. Compute values in your data or with filters.
+- Expressions are no longer JavaScript: no method calls, no `new`, no `Date`, no arrow functions, no assignments.
+- `{include dom:...}` and `{include url:...}` are gone. Use `{include key:...}` and `{include path:...}` (the old `url:`).
+- The extra `$` and `$ctx` variables are gone.
+- Filter arguments are expressions (`currency:'$':2:'en-US'`), not quoted strings.
+- Errors are not logged to the console.
+
+---
+
+## Complete example
 
 ```javascript
 const template = `
@@ -495,17 +253,12 @@ const template = `
     <a href="/login">Sign in</a>
   {/if}
 
-  {eval}
-    const inStock    = products.filter(p => p.stock > 0);
-    const outOfStock = products.filter(p => p.stock === 0);
-  {/eval}
-
   <h2>In Stock ({{ inStock.length }})</h2>
   {foreach inStock as p}
     <div class="card">
       <strong>{{ p.name }}</strong>
-      <span>{{ p.price | currency:'$':'2':'en-US' }}</span>
-      {if p_i === 0}<span class="new">New!</span>{/if}
+      <span>{{ p.price | currency:'$':2:'en-US' }}</span>
+      {if p_i == 0}<span class="new">New!</span>{/if}
     </div>
   {forelse}
     <p>All products sold out.</p>
@@ -516,13 +269,16 @@ const template = `
   {/if}
 `;
 
+const products = [
+  { name: 'Widget', price: 9.99, stock: 10 },
+  { name: 'Gadget', price: 49.99, stock: 0 },
+  { name: 'Doohickey', price: 4.49, stock: 3 },
+];
+
 const html = Sketch.render(template, {
   store: { name: 'my shop', tagline: 'Great prices.' },
   user: { name: 'alice' },
-  products: [
-    { name: 'Widget', price: 9.99,  stock: 10 },
-    { name: 'Gadget', price: 49.99, stock: 0  },
-    { name: 'Doohickey', price: 4.49, stock: 3 },
-  ]
+  inStock: products.filter(p => p.stock > 0),
+  outOfStock: products.filter(p => p.stock == 0),
 });
 ```
