@@ -1,4 +1,5 @@
 class Sketch {
+  static version = '0.9.0';
 
   // Sketch speaks the same language as LiteView's Sketch engine: same tags, same expression grammar,
   // same value rules, same filters. Expressions are parsed, never handed to the JS engine.
@@ -83,7 +84,13 @@ class Sketch {
 
   static _esc(s) { return /[&<>"']/.test(s) ? s.replace(/[&<>"']/g, c => this._escapeMap[c]) : s; }
 
-  static _v(sc, name) { return this._has(sc, name) ? sc[name] : undefined; }
+  // System values start with `$`; the data's own value of that name wins. `$now`: the Unix time when the render began.
+  // `$template`: options.template, the name of the page.
+  static clock = () => Math.floor(Date.now() / 1000);
+  static _v(sc, name) {
+    if (this._has(sc, name)) return sc[name];
+    return name === "$now" ? this._now : name === "$template" ? this._template : undefined;
+  }
 
   static _get(o, name) {
     const len = name === 'length' || name === 'size';
@@ -1002,6 +1009,8 @@ class Sketch {
     const page = this._program(templateStr);
     return (scope = {}, options = {}) => {
       const sc = this._scope(scope);
+      this._now = this.clock();
+      this._template = options.template == null ? undefined : options.template;
       const html = page(this, sc, null);
       return options.layout ? this._program(options.layout)(this, sc, html) : html;
     };

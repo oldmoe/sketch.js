@@ -8,6 +8,14 @@ Sketch can be used standalone or as the rendering engine of [Flow.js](https://gi
 
 ---
 
+## Versioning & release file
+
+Current version: `0.9.0` (stored in `VERSION` and exposed as `Sketch.version`).
+
+Run `./release.sh` to build `dist/sketch-<version>.js` with a version + commit header banner for safe vendoring into other repos.
+
+---
+
 ## Quick start
 
 ```html
@@ -56,7 +64,16 @@ Expressions are parsed by Sketch, not run by the JavaScript engine. A template c
 
 **Types.** `==` compares numbers with numbers, strings with strings, and arrays and objects by content. `1 == '1'` is false. `<` and `>` order two numbers or two strings (by code point) and are false for anything else. Arithmetic on a non-number gives `NaN`; `null` counts as `0`.
 
-Method calls and function calls (`a.toUpperCase()`, `f(x)`) are a compile error. There is no inline JavaScript.
+Method calls and function calls (`a.toUpperCase()`, `f(x)`) are a compile error. There is no inline JavaScript and no `eval` block — expressions are parsed, never handed to the JavaScript engine.
+
+### System values
+
+System values start with `$`; if the data defines the same key, the data wins.
+
+| Name | Value |
+|---|---|
+| `$now` | Unix timestamp (seconds) when the render began. Override `Sketch.clock` to control it in tests. |
+| `$template` | The template name passed in `options.template`. |
 
 ---
 
